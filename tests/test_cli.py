@@ -770,3 +770,53 @@ def test_help_and_version_are_available():
     assert "--mode" in help_result.output
     assert "--no-mmcif" in help_result.output
     assert version_result.exit_code == 0
+
+
+def test_cli_falls_back_when_hardlinks_are_unsupported(monkeypatch, tmp_path):
+    import errno
+
+    monkeypatch.setattr(cli, "renumber_structure", _passthrough())
+
+    def fail_enotsup(source, destination):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(cli.os, "link", fail_enotsup)
+    output = tmp_path / "fallback.pdb"
+    result = CliRunner().invoke(
+        cli.main,
+        [
+            "-i",
+            str(DATA / "test_heavy_chain.pdb"),
+            "-c",
+            "F",
+            "-o",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert output.is_file()
+    assert list(tmp_path.iterdir()) == [output]
+
+    # Race during fallback still refuses to clobber an existing file.
+    original_write = cli._write_structure
+
+    def write_with_race(structure, path):
+        original_write(structure, path)
+        raced.write_text("existing")
+
+    monkeypatch.setattr(cli, "_write_structure", write_with_race)
+    raced = tmp_path / "raced.pdb"
+    result = CliRunner().invoke(
+        cli.main,
+        [
+            "-i",
+            str(DATA / "test_heavy_chain.pdb"),
+            "-c",
+            "F",
+            "-o",
+            str(raced),
+        ],
+    )
+    assert result.exit_code != 0
+    assert "Output already exists" in result.output
+    assert raced.read_text() == "existing"
