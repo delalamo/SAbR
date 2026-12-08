@@ -1,6 +1,7 @@
 """Convert an IMGT alignment into one of ANARCI's numbering schemes."""
 
 import logging
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -18,7 +19,7 @@ from sabr._anarci.schemes import (
     number_wolfguy_light,
 )
 from sabr.types import (
-    DomainAssignment,
+    IntArray,
     NumberingRecord,
     NumberingState,
     NumberingStates,
@@ -27,6 +28,15 @@ from sabr.types import (
 LOGGER = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _DomainAssignment:
+    """A domain view with input columns, query rows, and output offset."""
+
+    chain_type: str
+    reference_span: tuple[int, int]
+    query_span: tuple[int, int] | None
+    number_offset: int
+    alignment: IntArray
 # These are ANARCI's T-cell receptor chain labels. The public SAbR pipeline
 # aligns them against K but retains the actual label for numbering. Of the
 # vendored ANARCI schemes, only IMGT and AHo define TCR behavior (and AHo needs
@@ -182,7 +192,7 @@ def _number_domain_alignment(
 
 def _split_domains(
     alignment: np.ndarray, chain_type: str
-) -> list[DomainAssignment]:
+) -> list[_DomainAssignment]:
     """Describe domain views without conflating columns and residue numbers."""
     if alignment.ndim != 2:
         raise ValueError("Alignment matrix must be two-dimensional.")
@@ -204,7 +214,7 @@ def _split_domains(
         matrix = alignment[:, start:end]
         rows = np.flatnonzero(np.any(matrix == 1, axis=1))
         domains.append(
-            DomainAssignment(
+            _DomainAssignment(
                 chain_type=domain_type,
                 reference_span=(start, end),
                 query_span=(

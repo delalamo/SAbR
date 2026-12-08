@@ -6,16 +6,21 @@ import pytest
 
 from sabr.alignment import _alignment_path
 from sabr.corrections import (
-    apply_corrections,
+    _correct_cdr,
+    _correct_de,
     cdr_columns,
-    correct_cdr_loop,
-    correct_de_loop,
     correct_regions,
     de_loop_positions,
     report_correction,
 )
 from sabr.numbering import alignment_to_states, number_alignment
 from sabr.types import CorrectionStatus, RegionCorrection
+
+
+def _apply_and_report(alignment, gap_indices=None):
+    for correction in correct_regions(alignment, gap_indices=gap_indices):
+        report_correction(correction)
+    return alignment
 
 
 @pytest.mark.parametrize(
@@ -62,20 +67,16 @@ def test_structural_gap_skips_each_affected_cdr(name, start, end, anchors):
     alignment[12, anchors[1] - 1] = 1
     original = alignment.copy()
     with pytest.warns(UserWarning, match=f"Skipping {name}.*structural gap"):
-        corrected = correct_cdr_loop(
-            alignment,
-            name,
-            start,
-            end,
-            gap_indices=frozenset({7}),
+        report_correction(
+            _correct_cdr(alignment, name, start, end, frozenset({7}))
         )
-    np.testing.assert_array_equal(corrected, original)
+    np.testing.assert_array_equal(alignment, original)
 
 
 def test_multiple_structural_gaps_warn_for_only_the_affected_regions():
     alignment = np.eye(128, dtype=int)
     with pytest.warns(UserWarning) as captured:
-        corrected = apply_corrections(
+        corrected = _apply_and_report(
             alignment.copy(), gap_indices=frozenset({30, 58})
         )
     assert [str(item.message) for item in captured] == [
@@ -92,7 +93,7 @@ def test_multiple_structural_gaps_warn_for_only_the_affected_regions():
 def test_gap_outside_corrected_regions_emits_no_warning():
     alignment = np.eye(128, dtype=int)
     with warnings.catch_warnings(record=True) as captured:
-        apply_corrections(alignment.copy(), gap_indices=frozenset({10}))
+        _apply_and_report(alignment.copy(), gap_indices=frozenset({10}))
     assert captured == []
 
 
@@ -136,16 +137,16 @@ def test_de_loop_is_rebuilt_between_79_and_85(
     for row in range(1, residue_count + 1):
         alignment[row, 78] = 1
 
-    corrected = correct_de_loop(alignment)
+    _correct_de(alignment, None)
     expected = np.zeros_like(alignment)
     expected[0, 78] = 1
     expected[-1, 84] = 1
     for row, column in enumerate(expected_columns, start=1):
         if column is not None:
             expected[row, column] = 1
-    np.testing.assert_array_equal(corrected, expected)
+    np.testing.assert_array_equal(alignment, expected)
 
-    states, _, _ = alignment_to_states(corrected)
+    states, _, _ = alignment_to_states(alignment)
     assert [state for state, _ in states if state[0] == 82] == (
         expected_82_states
     )
@@ -157,7 +158,8 @@ def test_six_residue_de_loop_numbers_the_insertion_as_82a():
     alignment[-1, 84] = 1
     alignment[1:7, 78] = 1
 
-    records = number_alignment(correct_de_loop(alignment), "A" * 8, "imgt", "H")
+    _correct_de(alignment, None)
+    records = number_alignment(alignment, "A" * 8, "imgt", "H")
 
     assert [(number, code.strip()) for _, number, code, _ in records] == [
         (79, ""),
@@ -178,8 +180,8 @@ def test_structural_gap_skips_de_loop_correction():
     original = alignment.copy()
 
     with pytest.warns(UserWarning, match=r"Skipping DE loop \(79-85\)"):
-        corrected = correct_de_loop(alignment, gap_indices=frozenset({1}))
-    np.testing.assert_array_equal(corrected, original)
+        report_correction(_correct_de(alignment, frozenset({1})))
+    np.testing.assert_array_equal(alignment, original)
 
 
 def test_standard_de_loop_keeps_the_learned_alignment():
@@ -187,7 +189,7 @@ def test_standard_de_loop_keeps_the_learned_alignment():
     for row in range(125):
         alignment[row, row] = 1
     original = alignment.copy()
-    corrected = apply_corrections(alignment)
+    corrected = _apply_and_report(alignment)
     np.testing.assert_array_equal(corrected, original)
 
 
@@ -196,7 +198,7 @@ def test_gap_in_cdr1_does_not_suppress_cdr2_repair():
     alignment[30] = 0
     alignment[58] = 0
     with pytest.warns(UserWarning, match="Skipping CDR1") as captured:
-        corrected = apply_corrections(alignment, frozenset({30}))
+        corrected = _apply_and_report(alignment, frozenset({30}))
     assert len(captured) == 1
     assert not corrected[30].any()
     assert corrected[58, 58] == 1
@@ -207,8 +209,8 @@ def test_missing_cdr_anchor_preserves_alignment(anchor_column, caplog):
     alignment = np.eye(128, dtype=int)
     alignment[:, anchor_column - 2 : anchor_column + 3] = 0
     original = alignment.copy()
-    corrected = correct_cdr_loop(alignment, "CDR1", 27, 38)
-    np.testing.assert_array_equal(corrected, original)
+    report_correction(_correct_cdr(alignment, "CDR1", 27, 38, None))
+    np.testing.assert_array_equal(alignment, original)
     assert "missing anchor" in caplog.text
 
 
@@ -236,11 +238,11 @@ def test_nearby_residue_is_not_used_as_exact_anchor(
     original = alignment.copy()
     _alignment_path(original)
     if name == "DE":
-        corrected = correct_de_loop(alignment)
+        report_correction(_correct_de(alignment, None))
     else:
-        corrected = correct_cdr_loop(alignment, name, start, end)
-    np.testing.assert_array_equal(corrected, original)
-    _alignment_path(corrected)
+        report_correction(_correct_cdr(alignment, name, start, end, None))
+    np.testing.assert_array_equal(alignment, original)
+    _alignment_path(alignment)
     assert "missing anchor" in caplog.text
 
 
@@ -262,7 +264,7 @@ def test_correct_regions_returns_each_outcome_without_reporting(caplog):
         ("DE", CorrectionStatus.APPLIED),
     ]
     with pytest.warns(UserWarning, match="Skipping CDR2"):
-        reported = apply_corrections(alignment, gap_indices=gaps)
+        reported = _apply_and_report(alignment, gap_indices=gaps)
     np.testing.assert_array_equal(unreported, reported)
 
 
