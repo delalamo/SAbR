@@ -189,33 +189,10 @@ def _affine_value_and_grad(
     return score, gradient
 
 
-def _affine_score(
-    similarities: FloatArray,
-    lengths: tuple[int, int] | IntArray,
-    temperature: float,
-    gap_extend: float,
-    gap_open: float,
-    free_gap_boundary: int | tuple[int, ...] = -1,
-    NINF: float = -1e30,
-) -> FloatArray:
-    """Return a scalar score; shapes follow ``_affine_value_and_grad``."""
-    return _affine_value_and_grad(
-        similarities,
-        lengths,
-        temperature,
-        gap_extend,
-        gap_open,
-        free_gap_boundary,
-        NINF,
-        with_gradient=False,
-    )[0]
-
-
 @functools.cache
 def load_references(
     noise_level: float,
     mode: str = "sabr",
-    scfv: bool = False,
 ) -> dict[str, Reference]:
     """Load read-only [R, 64] embeddings and R absolute IMGT positions."""
     if mode == "sabr":
@@ -235,25 +212,6 @@ def load_references(
             embeddings,
             tuple(int(position) for position in reference["idxs"]),
         )
-
-    if scfv:
-        for first_type, second_type in constants.SCFV_CHAIN_TYPES:
-            first_embeddings, first_positions = references[first_type]
-            second_embeddings, second_positions = references[second_type]
-            embeddings = np.concatenate(
-                (first_embeddings, second_embeddings), axis=0
-            )
-            embeddings.flags.writeable = False
-            references[first_type + second_type] = (
-                embeddings,
-                (
-                    *first_positions,
-                    *(
-                        position + constants.IMGT_MAX_POSITION
-                        for position in second_positions
-                    ),
-                ),
-            )
     return references
 
 
@@ -463,7 +421,7 @@ def select_alignment(
     and never report region corrections; the ACCEPTED candidate keeps one
     tuple of unreported region outcomes per domain.
     """
-    references = dict(load_references(noise_level, mode, scfv=scfv))
+    references = dict(load_references(noise_level, mode))
     if chain_type == "auto":
         candidates = (
             constants.SCFV_CHAIN_TYPES if scfv else constants.CHAIN_TYPES
