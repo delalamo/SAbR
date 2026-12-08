@@ -392,3 +392,60 @@ def test_invalid_tcr_scheme_fails_before_encoding(
     )
     with pytest.raises(ValueError, match="only IMGT or AHo"):
         renumber_structure(structure, "F", chain_type=chain_type, scheme=scheme)
+
+
+_SHORT_SELECTION = r"at least two residues|No residues could be numbered"
+
+
+def _truncated_heavy(count):
+    import copy
+
+    structure = PDBParser(QUIET=True).get_structure(
+        "heavy", DATA / "test_heavy_chain.pdb"
+    )
+    for residue in list(structure[0]["F"])[count:]:
+        structure[0]["F"].detach_child(residue.id)
+    return copy.deepcopy(structure)
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+def test_short_chain_raises_clear_value_error(count):
+    with pytest.raises(ValueError, match=_SHORT_SELECTION):
+        renumber_structure(_truncated_heavy(count), "F")
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+def test_short_residue_range_raises_clear_value_error(count):
+    structure = PDBParser(QUIET=True).get_structure(
+        "heavy", DATA / "test_heavy_chain.pdb"
+    )
+    ids = [residue.id[1] for residue in structure[0]["F"]]
+    with pytest.raises(ValueError, match=_SHORT_SELECTION):
+        renumber_structure(
+            structure, "F", residue_range=(ids[0], ids[count - 1])
+        )
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_short_chain_with_explicit_chain_type(count):
+    with pytest.raises(ValueError, match=_SHORT_SELECTION):
+        renumber_structure(_truncated_heavy(count), "F", chain_type="H")
+
+
+def test_align_rejects_single_residue_query():
+    from sabr.alignment import _affine_value_and_grad, align
+
+    with pytest.raises(ValueError, match="at least two residues"):
+        align(np.zeros((1, 64), dtype=np.float32), frozenset(), "auto", 0.0)
+    with pytest.raises(ValueError, match="at least two residues"):
+        _affine_value_and_grad(
+            np.zeros((1, 5), dtype=np.float32), (1, 5), 1.0, 0.0, 0.0
+        )
+
+
+def test_short_selection_does_not_mutate_input():
+    structure = _truncated_heavy(3)
+    before = [residue.id for residue in structure[0]["F"]]
+    with pytest.raises(ValueError):
+        renumber_structure(structure, "F")
+    assert [residue.id for residue in structure[0]["F"]] == before
