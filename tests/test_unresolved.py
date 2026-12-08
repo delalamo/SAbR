@@ -476,3 +476,18 @@ def test_only_gap_skips_without_metadata_are_reported():
         for e in labels
         if e["row"] not in (*declared, undeclared)
     ]
+
+
+def test_mmcif_missing_residues_rejects_mismatched_column_lengths():
+    prefix = "_pdbx_unobs_or_zero_occ_residues."
+    base = {
+        prefix + "auth_asym_id": ["F", "F"],
+        prefix + "auth_seq_id": ["27", "28"],
+        prefix + "auth_comp_id": ["GLY", "ALA"],
+    }
+    for bad in (
+        {**base, prefix + "auth_seq_id": ["27"]},
+        {**base, prefix + "PDB_ins_code": ["?"]},
+    ):
+        with pytest.raises(ValueError, match="Mismatched column lengths"):
+            missing_residues_from_mmcif(bad)
