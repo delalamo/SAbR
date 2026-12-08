@@ -12,7 +12,6 @@ from sabr.corrections import correct_regions, report_correction
 from sabr.types import (
     AlignmentCandidate,
     AlignmentResult,
-    CandidateState,
     FloatArray,
     IntArray,
     Reference,
@@ -528,7 +527,7 @@ def select_alignment(
             try:
                 terminal_penalty = _terminal_gap_penalty(reduced, mode)
             except ValueError as error:
-                ranked.append(result.rejected(str(error)))
+                ranked.append(replace(result, rejection_reason=str(error)))
                 continue
             result = replace(result, selection_score=score + terminal_penalty)
             LOGGER.info(
@@ -554,7 +553,7 @@ def select_alignment(
             gap_indices,
             mode,
         )
-        if evaluated.state is CandidateState.REJECTED:
+        if evaluated.rejection_reason is not None:
             failures[evaluated.reference_type] = evaluated.rejection_reason
             LOGGER.info(
                 "Rejecting %s reference: %s",
@@ -578,9 +577,9 @@ def _evaluate_candidate(
     mode: str,
 ) -> AlignmentCandidate:
     """Trace if needed, then correct/validate while retaining diagnostics."""
-    if candidate.state is CandidateState.REJECTED:
+    if candidate.rejection_reason is not None:
         return candidate
-    if candidate.state is CandidateState.SCORED:
+    if candidate.raw_alignment is None:
         reduced, _, _ = _align_reference(
             query,
             reference,
@@ -592,7 +591,7 @@ def _evaluate_candidate(
                 f"{candidate.reference_type} reference produced "
                 "a non-finite alignment."
             )
-        candidate = candidate.traced(reduced)
+        candidate = replace(candidate, raw_alignment=reduced)
     try:
         corrected, corrections = _correct_alignment(
             candidate.raw_alignment,
@@ -601,8 +600,10 @@ def _evaluate_candidate(
             gap_indices,
         )
     except ValueError as error:
-        return candidate.rejected(str(error))
-    return candidate.accepted(corrected, corrections)
+        return replace(candidate, rejection_reason=str(error))
+    return replace(
+        candidate, corrected_alignment=corrected, corrections=corrections
+    )
 
 
 def _correct_alignment(
