@@ -170,43 +170,82 @@ def _detect_gaps(coords: FloatArray) -> frozenset[int]:
     )
 
 
-def _has_peptide_link(residue, chain) -> bool:
-    """Find a C--N contact to polymer chemistry, including outside a range.
-
-    Biopython residues do not retain reliable entity/polymer annotations.
-    Use the peptide-distance threshold and compatible alternate conformers
-    as a fallback for HETATM membership. Inspect N/C independently of CA so
-    linked residues with malformed backbones still reach normal validation.
-    """
-    ends = [
+def _backbone_ends(residue) -> list:
+    """Return N and C atoms of a residue for peptide-link checks."""
+    return [
         atom for atom in residue.get_unpacked_list() if atom.name in ("N", "C")
     ]
-    if not ends:
-        return False
-    for neighbor in chain:
-        if neighbor is residue:
-            continue
-        if (
-            neighbor.id[0].strip()
-            and _parent_residue_name(neighbor.resname) is None
-        ):
-            continue
-        for partner in neighbor.get_unpacked_list():
-            if partner.name not in ("N", "C"):
+
+
+def _ends_linked(first_ends: list, second_ends: list) -> bool:
+    """Return true when two residues share a compatible C--N peptide bond."""
+    for atom in first_ends:
+        for partner in second_ends:
+            if atom.name == partner.name:
                 continue
-            for atom in ends:
-                if atom.name == partner.name:
-                    continue
-                labels = _altloc(atom.altloc), _altloc(partner.altloc)
-                if all(labels) and labels[0] != labels[1]:
-                    continue
-                coords = np.asarray((atom.coord, partner.coord), dtype=float)
-                if np.isfinite(coords).all() and (
-                    np.linalg.norm(coords[0] - coords[1])
-                    <= constants.PEPTIDE_BOND_MAX_DISTANCE
-                ):
-                    return True
+            labels = _altloc(atom.altloc), _altloc(partner.altloc)
+            if all(labels) and labels[0] != labels[1]:
+                continue
+            coords = np.asarray((atom.coord, partner.coord), dtype=float)
+            if np.isfinite(coords).all() and (
+                np.linalg.norm(coords[0] - coords[1])
+                <= constants.PEPTIDE_BOND_MAX_DISTANCE
+            ):
+                return True
     return False
+
+
+def _linked_hetero_indices(chain) -> set[int]:
+    """Find HETATM indices peptide-connected to polymer chemistry.
+
+    When a chain contains ATOM residues, HETATM residues must be reachable
+    from an ATOM residue through peptide bonds (preventing disconnected
+    HETATM dipeptide/oligopeptide ligands from entering the polymer). Chains
+    composed solely of HETATM residues keep pairwise amino-acid linkage.
+    """
+    residues = list(chain)
+    hetero_ends = {
+        index: ends
+        for index, residue in enumerate(residues)
+        if residue.id[0].strip() and (ends := _backbone_ends(residue))
+    }
+    if not hetero_ends:
+        return set()
+    atom_ends = {
+        index: ends
+        for index, residue in enumerate(residues)
+        if not residue.id[0].strip() and (ends := _backbone_ends(residue))
+    }
+    if not atom_ends:
+        recognized = {
+            index
+            for index in hetero_ends
+            if _parent_residue_name(residues[index].resname) is not None
+        }
+        return {
+            index
+            for index, ends in hetero_ends.items()
+            if any(
+                partner != index and _ends_linked(ends, hetero_ends[partner])
+                for partner in recognized
+            )
+        }
+    linked = set()
+    frontier = []
+    for index, ends in hetero_ends.items():
+        if any(_ends_linked(ends, other) for other in atom_ends.values()):
+            linked.add(index)
+            if _parent_residue_name(residues[index].resname) is not None:
+                frontier.append(index)
+    while frontier:
+        current = frontier.pop()
+        current_ends = hetero_ends[current]
+        for index, ends in hetero_ends.items():
+            if index not in linked and _ends_linked(current_ends, ends):
+                linked.add(index)
+                if _parent_residue_name(residues[index].resname) is not None:
+                    frontier.append(index)
+    return linked
 
 
 def extract_chain(
@@ -225,6 +264,7 @@ def extract_chain(
     polymer fragments remain selected across structural gaps.
     """
     target = _find_chain(structure, chain)
+    linked_hetero = _linked_hetero_indices(target)
     coords = []
     sequence = []
     residue_ids = []
@@ -249,7 +289,7 @@ def extract_chain(
             )
 
         parent_name = _parent_residue_name(residue_name)
-        if not is_atom_record and not _has_peptide_link(residue, target):
+        if not is_atom_record and index not in linked_hetero:
             continue
         if parent_name is None and is_atom_record:
             raise ValueError(
