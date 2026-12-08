@@ -10,7 +10,6 @@ from pathlib import Path
 
 import click
 from Bio.PDB import PDBParser
-from Bio.PDB.MMCIF2Dict import MMCIF2Dict
 
 from sabr import constants, renumber_structure
 from sabr.io import AnisouMMCIFIO, AnisouMMCIFParser, AnisouPDBIO
@@ -51,9 +50,10 @@ def _read_structure(path: Path):
             path.stem, path
         )
     if suffix in (".cif", ".mmcif"):
-        structure = AnisouMMCIFParser(QUIET=True).get_structure(path.stem, path)
+        parser = AnisouMMCIFParser(QUIET=True)
+        structure = parser.get_structure(path.stem, path)
         structure.header["missing_residues"] = missing_residues_from_mmcif(
-            MMCIF2Dict(path)
+            parser.mmcif_dict
         )
         return structure
     raise ValueError("Input must use the .pdb, .cif, or .mmcif extension.")
