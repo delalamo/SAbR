@@ -5,6 +5,7 @@ occupy their insertion codes. They never enter the encoder or output atoms.
 Author-number jumps alone are not evidence of unresolved sequence.
 """
 
+import functools
 import logging
 
 import numpy as np
@@ -58,6 +59,36 @@ def missing_residues_from_mmcif(data):
     return records
 
 
+def _insertion_rank(code: str) -> tuple[int, str]:
+    """Order insertion codes by length first: '' < 'A'..'Z' < 'AA'..'ZZ'."""
+    return (len(code), code)
+
+
+def _descending_numbers(residue_ids) -> frozenset[int]:
+    """Find residue numbers with descending insertion codes (e.g. IMGT 112)."""
+    by_number = {}
+    for number, insertion in residue_ids:
+        by_number.setdefault(number, []).append(_insertion_rank(insertion))
+    return frozenset(
+        number
+        for number, ranks in by_number.items()
+        if len(ranks) >= 2
+        and all(left > right for left, right in zip(ranks, ranks[1:]))
+    )
+
+
+def _compare_residue_id(left, right, descending: frozenset[int]) -> int:
+    """Compare (number, insertion) keys respecting descending IMGT blocks."""
+    if left[0] != right[0]:
+        return -1 if left[0] < right[0] else 1
+    left_rank = _insertion_rank(left[1])
+    right_rank = _insertion_rank(right[1])
+    if left_rank == right_rank:
+        return 0
+    order = -1 if left_rank < right_rank else 1
+    return -order if left[0] in descending else order
+
+
 def missing_between(structure, chain, residue_ids, mmcif_dict=None):
     """Return amino acids explicitly declared missing between selected rows.
 
@@ -94,12 +125,28 @@ def missing_between(structure, chain, residue_ids, mmcif_dict=None):
         if key in observed or (key in missing and missing[key] != amino_acid):
             invalid.add(key)
         missing[key] = amino_acid
+    descending = _descending_numbers(residue_ids)
+    ordered_missing = sorted(
+        missing,
+        key=functools.cmp_to_key(
+            lambda left, right: _compare_residue_id(left, right, descending)
+        ),
+    )
     result = {}
     for row, (left, right) in enumerate(zip(residue_ids, residue_ids[1:])):
-        if left >= right or any(left <= key <= right for key in invalid):
+        if _compare_residue_id(left, right, descending) >= 0 or any(
+            _compare_residue_id(left, key, descending)
+            <= 0
+            <= _compare_residue_id(right, key, descending)
+            for key in invalid
+        ):
             continue
         sequence = "".join(
-            missing[key] for key in sorted(missing) if left < key < right
+            missing[key]
+            for key in ordered_missing
+            if _compare_residue_id(left, key, descending)
+            < 0
+            < _compare_residue_id(right, key, descending)
         )
         if sequence:
             result[row] = sequence
