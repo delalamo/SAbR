@@ -230,7 +230,9 @@ conversion before ghost rows are removed. Ghosts contribute zero similarity
 to every reference position, and metadata-filled breaks use normal gap
 opening costs. Unexplained breaks retain the opening-cost waiver and
 correction fallback, with their indices shifted to account for ghost rows.
-No atoms are created; terminal unresolved residues are not added.
+SAbR warns about a structural gap only when it keeps this fallback, not when
+metadata completes the region. No atoms are created; terminal unresolved
+residues are not added.
 
 Ghost residues are the default when usable missing-residue annotations are
 available. Without them, SAbR automatically uses detected structural gaps

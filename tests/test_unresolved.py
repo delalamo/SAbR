@@ -1,6 +1,7 @@
 """Metadata-backed loops keep numbering from their complete sequence."""
 
 import io
+import warnings
 
 import numpy as np
 import pytest
@@ -142,7 +143,7 @@ def test_public_api_with_unresolved_metadata(
         assert "missing_residues" not in parsed.header
     import sabr.api as api
 
-    real_encode, real_align = api.encode, api.align
+    real_encode, real_select = api.encode, api.select_alignment
     observed_count = len(residues) - len(removed)
     calls = []
 
@@ -151,18 +152,21 @@ def test_public_api_with_unresolved_metadata(
         calls.append("encode")
         return real_encode(coords, mode)
 
-    def check_align(embeddings, gaps, *args, **kwargs):
+    def check_select(embeddings, gaps, *args, **kwargs):
         assert calls == ["encode"]
         assert len(embeddings) == len(residues)
         assert np.count_nonzero(~np.any(embeddings, axis=1)) == len(removed)
         assert gaps == frozenset()
-        calls.append("align")
-        return real_align(embeddings, gaps, *args, **kwargs)
+        calls.append("select_alignment")
+        return real_select(embeddings, gaps, *args, **kwargs)
 
     monkeypatch.setattr(api, "encode", check_encode)
-    monkeypatch.setattr(api, "align", check_align)
-    output = renumber_structure(parsed, case["chain"], **options)
-    assert calls == ["encode", "align"]
+    monkeypatch.setattr(api, "select_alignment", check_select)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        output = renumber_structure(parsed, case["chain"], **options)
+    assert calls == ["encode", "select_alignment"]
+    assert [str(item.message) for item in caught] == []
     assert [(r.id[1], r.id[2].strip()) for r in output[0][case["chain"]]] == [
         (e["imgt_position"], e["insertion_code"])
         for e in labels
@@ -264,19 +268,19 @@ def test_force_detected_gaps_matches_no_annotations(
             prefix + "PDB_ins_code": [record["insertion"] or "?"],
         }
     data = extract_chain(structure, target.id, None)
-    real_align = api.align
+    real_select = api.select_alignment
     calls = []
 
-    def check_align(embeddings, gaps, *args, **kwargs):
+    def check_select(embeddings, gaps, *args, **kwargs):
         assert len(embeddings) == len(data.sequence)
         assert gaps == data.gap_indices
         calls.append(True)
-        return real_align(embeddings, gaps, *args, **kwargs)
+        return real_select(embeddings, gaps, *args, **kwargs)
 
     def unexpected_metadata(*args, **kwargs):
         pytest.fail("Forced geometry mode must not inspect annotations")
 
-    monkeypatch.setattr(api, "align", check_align)
+    monkeypatch.setattr(api, "select_alignment", check_select)
     monkeypatch.setattr(api, "missing_between", unexpected_metadata)
     with pytest.warns(UserWarning, match="Skipping DE loop"):
         actual = api.renumber_structure(
@@ -432,3 +436,43 @@ def test_ghost_alignment_in_softalign_mode(positions):
             label["imgt_position"],
             label["insertion_code"],
         )
+
+
+def test_only_gap_skips_without_metadata_are_reported():
+    from antibody_cases import load_case, load_cases
+
+    from sabr import renumber_structure
+
+    case = next(c for c in load_cases() if c["id"] == "1mel_A")
+    structure, labels = load_case(case)
+    chain = structure[0][case["chain"]]
+    residues = list(chain)
+    declared = [e["row"] for e in labels if e["imgt_position"] in (28, 29)]
+    undeclared = next(e["row"] for e in labels if e["imgt_position"] == 81)
+    structure.header["missing_residues"] = [
+        {
+            "chain": chain.id,
+            "model": None,
+            "ssseq": residues[row].id[1],
+            "insertion": residues[row].id[2].strip() or None,
+            "res_name": residues[row].resname,
+        }
+        for row in declared
+    ]
+    for row in (*declared, undeclared):
+        chain.detach_child(residues[row].id)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        output = renumber_structure(structure, case["chain"])
+    # Ghost rows restore the two CDR1 positions before alignment, so IMGT 79
+    # and 85 keep their original indices relative to the undeclared DE gap.
+    assert [str(item.message) for item in caught] == [
+        "Skipping DE loop (79-85) deterministic correction: structural gap "
+        f"detected between rows {undeclared - 2} and {undeclared + 3}; using "
+        "the raw embedding alignment for this region."
+    ]
+    assert [(r.id[1], r.id[2].strip()) for r in output[0][case["chain"]]] == [
+        (e["imgt_position"], e["insertion_code"])
+        for e in labels
+        if e["row"] not in (*declared, undeclared)
+    ]

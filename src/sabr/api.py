@@ -4,7 +4,8 @@ import logging
 from dataclasses import dataclass
 
 from sabr import constants
-from sabr.alignment import align, load_references
+from sabr.alignment import load_references, select_alignment
+from sabr.corrections import report_correction
 from sabr.model import encode
 from sabr.numbering import number_alignment
 from sabr.structure import apply_numbering, extract_chain
@@ -193,7 +194,7 @@ def renumber_structure(
             else missing_between(structure, chain, data.residue_ids, mmcif_dict)
         ),
     )
-    imgt_alignment, selected_type, score = align(
+    candidate = select_alignment(
         embeddings,
         gaps,
         options.chain_type,
@@ -201,18 +202,21 @@ def renumber_structure(
         mode=options.mode,
         scfv=options.scfv,
     )
+    for corrections in candidate.corrections:
+        for correction in corrections:
+            report_correction(correction, stacklevel=2)
     LOGGER.info(
         "Selected %s reference with alignment score %.4f.",
-        selected_type,
-        score,
+        candidate.reference_type,
+        candidate.raw_score,
     )
     numbering_type = (
         options.chain_type
         if options.chain_type in constants.TCR_CHAIN_TYPES
-        else selected_type
+        else candidate.reference_type
     )
     numbered = number_alignment(
-        imgt_alignment,
+        candidate.corrected_alignment,
         sequence,
         options.scheme,
         numbering_type,

@@ -161,7 +161,9 @@ metadata-filled gaps use normal opening costs. Ghost rows survive scheme
 conversion to preserve insertion codes, then are removed from the output.
 No coordinates or atoms are fabricated. Author-number jumps alone are never
 treated as missing sequence, and terminal unresolved residues are not added.
-Breaks without metadata retain the existing alignment fallback.
+Breaks without metadata retain the existing alignment fallback. SAbR warns
+about a structural gap only when it keeps this fallback, not when metadata
+completes the region.
 
 Ghost residues are the default when usable missing-residue annotations are
 available. Without them, SAbR automatically uses detected structural gaps
