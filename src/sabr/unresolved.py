@@ -113,6 +113,12 @@ def insert_ghost_embeddings(embeddings, sequence, gaps, missing):
     if not missing:
         return embeddings, sequence, gaps, tuple(range(len(sequence)))
     size = len(sequence) + sum(len(letters) for letters in missing.values())
+    if size > constants.MAX_SELECTED_RESIDUES:
+        raise ValueError(
+            f"Selected chain with unresolved residues contains {size} "
+            f"residues; the safety limit is {constants.MAX_SELECTED_RESIDUES}. "
+            "Use residue_range to select one antibody domain."
+        )
     expanded = np.zeros((size, embeddings.shape[1]), dtype=embeddings.dtype)
     letters = []
     observed_rows = []

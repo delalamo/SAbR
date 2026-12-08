@@ -217,9 +217,18 @@ def renumber_structure(
         options.scheme,
         numbering_type,
     )
+    first_number = numbered[0][1] if numbered else None
+    last_number = numbered[-1][1] if numbered else None
     numbered = [
         (observed_rows[row], number, insertion, amino_acid)
         for row, number, insertion, amino_acid in numbered
         if observed_rows[row] is not None
     ]
-    return apply_numbering(structure, chain, data, numbered)
+    return apply_numbering(
+        structure,
+        chain,
+        data,
+        numbered,
+        first_number=first_number,
+        last_number=last_number,
+    )

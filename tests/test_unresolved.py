@@ -354,3 +354,81 @@ def test_ghost_framework_gaps_match_independent_labels(
         [a.coord for a in result.get_atoms()],
         [a.coord for a in structure.get_atoms()],
     )
+
+
+def test_ghost_expansion_enforces_max_selected_residues():
+    from sabr import constants
+
+    embeddings = np.zeros((1000, constants.EMBED_DIM), dtype=np.float32)
+    with pytest.raises(ValueError, match="safety limit"):
+        insert_ghost_embeddings(
+            embeddings,
+            "A" * 1000,
+            frozenset(),
+            {50: "G" * (constants.MAX_SELECTED_RESIDUES - 999)},
+        )
+
+
+def test_boundary_ghost_preserves_flanking_domain_numbering():
+    from antibody_cases import load_case, load_cases
+
+    from sabr import renumber_structure
+
+    case = next(c for c in load_cases() if c["id"] == "12e8_H")
+    structure, labels = load_case(case)
+    target = structure[0][case["chain"]]
+    residues = list(target)
+    row128 = labels[-1]["row"]
+    assert labels[-1]["imgt_position"] == 128
+    assert len(residues) > row128 + 1
+    residue = residues[row128]
+    structure.header["missing_residues"] = [
+        {
+            "chain": target.id,
+            "ssseq": residue.id[1],
+            "insertion": residue.id[2].strip(),
+            "res_name": residue.resname,
+            "model": None,
+        }
+    ]
+    target.detach_child(residue.id)
+    result = renumber_structure(structure, target.id)
+    out_residues = list(result[0][target.id])
+    assert out_residues[row128 - 1].id[1] == 127
+    assert out_residues[row128].id[1] == 129
+
+
+@pytest.mark.parametrize("positions", [(28, 29), (104,)])
+def test_ghost_alignment_in_softalign_mode(positions):
+    from antibody_cases import load_case, load_cases
+
+    from sabr import renumber_structure
+
+    case = next(c for c in load_cases() if c["id"] == "1mel_A")
+    structure, labels = load_case(case)
+    target = structure[0][case["chain"]]
+    residues = list(target)
+    removed = {e["row"] for e in labels if e["imgt_position"] in positions}
+    structure.header["missing_residues"] = [
+        {
+            "chain": target.id,
+            "ssseq": residues[row].id[1],
+            "insertion": residues[row].id[2].strip(),
+            "res_name": residues[row].resname,
+            "model": None,
+        }
+        for row in sorted(removed)
+    ]
+    for row in removed:
+        target.detach_child(residues[row].id)
+    result = renumber_structure(structure, target.id, mode="softalign")
+    remaining = [row for row in range(len(residues)) if row not in removed]
+    actual = dict(zip(remaining, list(result[0][target.id]), strict=True))
+    for label in labels:
+        if label["row"] in removed:
+            continue
+        res = actual[label["row"]]
+        assert (res.id[1], res.id[2].strip()) == (
+            label["imgt_position"],
+            label["insertion_code"],
+        )
