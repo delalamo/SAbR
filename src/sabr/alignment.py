@@ -8,10 +8,9 @@ from importlib.resources import files
 import numpy as np
 
 from sabr import constants
-from sabr.corrections import correct_regions, report_correction
+from sabr.corrections import correct_regions
 from sabr.types import (
     AlignmentCandidate,
-    AlignmentResult,
     CandidateState,
     FloatArray,
     IntArray,
@@ -415,40 +414,6 @@ def _terminal_gap_penalty(
     )
 
 
-def align(
-    query: FloatArray,
-    gap_indices: frozenset[int],
-    chain_type: str,
-    noise_level: float,
-    mode: str = "sabr",
-    scfv: bool = False,
-) -> AlignmentResult:
-    """Align [Q, 64] embeddings and return corrected IMGT assignments.
-
-    The binary integer matrix is [Q, 128 * D] for D selected domains, with
-    column zero representing IMGT 1. Unassigned rows can represent insertions
-    or linkers. ``gap_indices`` contains the row before each peptide break.
-    The other results are the selected domain string and raw soft score;
-    terminal gap penalties affect selection only. Candidates are corrected
-    and validated in descending score order, preserving input order on ties.
-
-    This tuple form reports the selected candidate's region corrections at
-    once. ``renumber_structure`` calls ``select_alignment`` instead, so that
-    unresolved-residue metadata can complete structural-gap skips first.
-    """
-    candidate = select_alignment(
-        query, gap_indices, chain_type, noise_level, mode=mode, scfv=scfv
-    )
-    for corrections in candidate.corrections:
-        for correction in corrections:
-            report_correction(correction, stacklevel=2)
-    return (
-        candidate.corrected_alignment,
-        candidate.reference_type,
-        candidate.raw_score,
-    )
-
-
 def select_alignment(
     query: FloatArray,
     gap_indices: frozenset[int],
@@ -457,11 +422,16 @@ def select_alignment(
     mode: str = "sabr",
     scfv: bool = False,
 ) -> AlignmentCandidate:
-    """Return the candidate ``align`` selects, without reporting corrections.
+    """Align [Q, 64] embeddings and return the accepted candidate.
 
-    ``align`` documents the selection order. Rejected candidates are logged
-    and never report region corrections; the ACCEPTED candidate keeps one
-    tuple of unreported region outcomes per domain.
+    The corrected binary matrix is [Q, 128 * D] for D selected domains, with
+    column zero representing IMGT 1. Unassigned rows can represent insertions
+    or linkers. ``gap_indices`` contains the row before each peptide break.
+    Terminal gap penalties affect selection only. Candidates are corrected
+    and validated in descending score order, preserving input order on ties.
+    Rejected candidates are logged and never report region corrections; the
+    accepted candidate keeps one tuple of unreported region outcomes per
+    domain.
     """
     references = dict(load_references(noise_level, mode, scfv=scfv))
     if chain_type == "auto":

@@ -42,12 +42,14 @@ def test_invalid_winner_falls_back_in_score_order(monkeypatch, chain_type):
             "L": (np.eye(2), 9, (1, 2)),
         },
     )
-    matrix, name, score = alignment.align(
+    candidate = alignment.select_alignment(
         np.zeros((2, 64)), frozenset(), chain_type, 0
     )
-    assert name == "K"
-    assert score == 9
-    np.testing.assert_array_equal(matrix[:, :2], np.eye(2))
+    assert candidate.reference_type == "K"
+    assert candidate.raw_score == 9
+    np.testing.assert_array_equal(
+        candidate.corrected_alignment[:, :2], np.eye(2)
+    )
     assert traced == ["H", "K"]
 
 
@@ -66,12 +68,14 @@ def test_invalid_composite_falls_back_to_valid_composite(monkeypatch, invalid):
             "HL": (np.eye(4), 10, (1, 2, 129, 130)),
         },
     )
-    result, name, score = alignment.align(
+    candidate = alignment.select_alignment(
         np.zeros((4, 64)), frozenset(), "HK,HL", 0
     )
-    assert name == "HL"
-    assert score == 10
-    np.testing.assert_array_equal(result[:, [0, 1, 128, 129]], np.eye(4))
+    assert candidate.reference_type == "HL"
+    assert candidate.raw_score == 10
+    np.testing.assert_array_equal(
+        candidate.corrected_alignment[:, [0, 1, 128, 129]], np.eye(4)
+    )
 
 
 def test_all_invalid_reports_each_requested_candidate(monkeypatch):
@@ -84,7 +88,7 @@ def test_all_invalid_reports_each_requested_candidate(monkeypatch):
         },
     )
     with pytest.raises(ValueError) as error:
-        alignment.align(np.zeros((2, 64)), frozenset(), "H,K", 0)
+        alignment.select_alignment(np.zeros((2, 64)), frozenset(), "H,K", 0)
     assert "No valid alignment" in str(error.value)
     assert "H:" in str(error.value)
     assert "K:" in str(error.value)
@@ -109,8 +113,8 @@ def test_selection_validates_after_corrections(monkeypatch):
         return ()
 
     monkeypatch.setattr(alignment, "correct_regions", correct)
-    _, name, score = alignment.align(np.zeros((2, 64)), gaps, "H,K", 0)
-    assert (name, score) == ("K", 9)
+    candidate = alignment.select_alignment(np.zeros((2, 64)), gaps, "H,K", 0)
+    assert (candidate.reference_type, candidate.raw_score) == ("K", 9)
 
 
 def test_only_the_selected_candidate_reports_corrections(monkeypatch):
@@ -137,7 +141,3 @@ def test_only_the_selected_candidate_reports_corrections(monkeypatch):
     assert [
         [item.message for item in domain] for domain in selected.corrections
     ] == [["K gap"]]
-    with pytest.warns(UserWarning) as captured:
-        _, name, _ = alignment.align(query, frozenset(), "H,K", 0)
-    assert name == "K"
-    assert [str(item.message) for item in captured] == ["K gap"]

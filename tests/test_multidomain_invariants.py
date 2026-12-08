@@ -14,7 +14,7 @@ from antibody_cases import load_case, load_cases
 from Bio.PDB import PDBParser
 
 from sabr import constants, renumber_structure
-from sabr.alignment import align
+from sabr.alignment import select_alignment
 from sabr.model import encode
 from sabr.numbering import number_alignment
 from sabr.structure import apply_numbering, extract_chain
@@ -32,9 +32,10 @@ def _single_domain(chain_type, mode):
     }[chain_type]
     structure = PDBParser(QUIET=True).get_structure("domain", DATA / filename)
     data = extract_chain(structure, chain, None)
-    matrix, selected, _ = align(
+    candidate = select_alignment(
         encode(data.coords, mode), data.gap_indices, chain_type, 0.0, mode=mode
     )
+    matrix, selected = candidate.corrected_alignment, candidate.reference_type
     assert selected == chain_type
     rows = np.flatnonzero(matrix.any(axis=1))
     start, end = int(rows[0]), int(rows[-1]) + 1
@@ -97,7 +98,7 @@ def _real_scfv(case_id, mode):
     case = CASES[case_id]
     structure, labels = load_case(case)
     data = extract_chain(structure, case["chain"], None)
-    matrix, selected, _ = align(
+    candidate = select_alignment(
         encode(data.coords, mode),
         data.gap_indices,
         "auto",
@@ -105,6 +106,7 @@ def _real_scfv(case_id, mode):
         mode=mode,
         scfv=True,
     )
+    matrix, selected = candidate.corrected_alignment, candidate.reference_type
     assert selected == case["expected_types"]
     matrix.flags.writeable = False
     return structure, labels, data, matrix, selected

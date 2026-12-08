@@ -15,7 +15,7 @@ import pytest
 from Bio.PDB import PDBParser
 
 from sabr import renumber_structure
-from sabr.alignment import _affine_value_and_grad, align
+from sabr.alignment import _affine_value_and_grad, select_alignment
 
 DATA = Path(__file__).parent / "data"
 SHORT_SELECTION = r"at least two residues|No residues could be numbered"
@@ -60,7 +60,9 @@ def test_short_chain_with_explicit_chain_type(heavy_chain, count):
 
 def test_align_rejects_single_residue_query():
     with pytest.raises(ValueError, match="at least two residues"):
-        align(np.zeros((1, 64), dtype=np.float32), frozenset(), "auto", 0.0)
+        select_alignment(
+            np.zeros((1, 64), dtype=np.float32), frozenset(), "auto", 0.0
+        )
 
 
 def test_affine_alignment_enforces_documented_minimum_size():
