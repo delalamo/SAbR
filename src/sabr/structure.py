@@ -376,7 +376,11 @@ def extract_chain(
 
 
 def _new_residue_ids(
-    data: _ChainData, numbered: list[NumberingRecord]
+    data: _ChainData,
+    numbered: list[NumberingRecord],
+    *,
+    first_number: int | None = None,
+    last_number: int | None = None,
 ) -> dict[int, tuple[int, str]]:
     if not numbered:
         raise ValueError("ANARCI returned no numbered residues.")
@@ -389,8 +393,11 @@ def _new_residue_ids(
         raise ValueError("ANARCI left an unnumbered internal query row.")
 
     mapping = {}
-    first_row, first_number = numbered[0][:2]
-    first_assigned_number = first_number - first_row
+    first_row, first_observed_number = numbered[0][:2]
+    boundary_start = (
+        first_observed_number if first_number is None else first_number
+    )
+    first_assigned_number = boundary_start - first_row
     for query_index in range(first_row):
         mapping[data.residue_indices[query_index]] = (
             first_assigned_number + query_index,
@@ -407,10 +414,13 @@ def _new_residue_ids(
             )
         mapping[data.residue_indices[query_index]] = (number, insertion_code)
 
-    last_row, last_number = numbered[-1][:2]
+    last_row, last_observed_number = numbered[-1][:2]
+    current_number = (
+        last_observed_number if last_number is None else last_number
+    )
     for query_index in range(last_row + 1, len(data.sequence)):
-        last_number += 1
-        mapping[data.residue_indices[query_index]] = (last_number, "")
+        current_number += 1
+        mapping[data.residue_indices[query_index]] = (current_number, "")
     return mapping
 
 
@@ -439,9 +449,17 @@ def apply_numbering(
     chain: str,
     data: _ChainData,
     numbered: list[NumberingRecord],
+    *,
+    first_number: int | None = None,
+    last_number: int | None = None,
 ):
     """Return a copy with numbering applied to selected residues."""
-    mapping = _new_residue_ids(data, numbered)
+    mapping = _new_residue_ids(
+        data,
+        numbered,
+        first_number=first_number,
+        last_number=last_number,
+    )
     _check_collisions(structure, chain, mapping)
 
     result = copy.deepcopy(structure)
