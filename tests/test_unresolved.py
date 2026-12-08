@@ -476,3 +476,85 @@ def test_only_gap_skips_without_metadata_are_reported():
         for e in labels
         if e["row"] not in (*declared, undeclared)
     ]
+
+
+def test_mmcif_missing_residues_rejects_mismatched_column_lengths():
+    prefix = "_pdbx_unobs_or_zero_occ_residues."
+    base = {
+        prefix + "auth_asym_id": ["F", "F"],
+        prefix + "auth_seq_id": ["27", "28"],
+        prefix + "auth_comp_id": ["GLY", "ALA"],
+    }
+    for bad in (
+        {**base, prefix + "auth_seq_id": ["27"]},
+        {**base, prefix + "PDB_ins_code": ["?"]},
+    ):
+        with pytest.raises(ValueError, match="Mismatched column lengths"):
+            missing_residues_from_mmcif(bad)
+
+
+def test_missing_between_supports_imgt_reverse_and_two_char_insertions():
+    from antibody_cases import load_case, load_cases
+
+    from sabr import renumber_structure
+    from sabr.structure import extract_chain
+
+    case = next(c for c in load_cases() if c["id"] == "1mel_A")
+    structure, _ = load_case(case)
+    imgt = renumber_structure(structure, case["chain"], scheme="imgt")
+    chain = imgt[0][case["chain"]]
+    res_list = list(chain)
+    res_112a = next(
+        r for r in res_list if r.id[1] == 112 and r.id[2].strip() == "A"
+    )
+    imgt.header = {
+        "missing_residues": [
+            {
+                "chain": chain.id,
+                "model": None,
+                "ssseq": 112,
+                "insertion": "A",
+                "res_name": res_112a.resname,
+            }
+        ]
+    }
+    chain.detach_child(res_112a.id)
+    data = extract_chain(imgt, chain.id, None)
+    row_112b = data.residue_ids.index((112, "B"))
+    assert missing_between(imgt, chain.id, data.residue_ids) == {row_112b: "G"}
+
+    # Cross-center IMGT gap: 111F and 112G missing between 111E and 112F.
+    imgt.header = {
+        "missing_residues": [
+            {
+                "chain": chain.id,
+                "model": None,
+                "ssseq": 111,
+                "insertion": "F",
+                "res_name": "CYS",
+            },
+            {
+                "chain": chain.id,
+                "model": None,
+                "ssseq": 112,
+                "insertion": "G",
+                "res_name": "GLY",
+            },
+        ]
+    }
+    ids = ((111, "E"), (112, "F"), (112, "E"), (112, ""))
+    assert missing_between(imgt, chain.id, ids) == {0: "CG"}
+
+    # Multi-character ascending insertion code: 100AA after 100Z.
+    imgt.header = {
+        "missing_residues": [
+            {
+                "chain": chain.id,
+                "model": None,
+                "ssseq": 100,
+                "insertion": "AA",
+                "res_name": "SER",
+            }
+        ]
+    }
+    assert missing_between(imgt, chain.id, ((100, "Z"), (101, ""))) == {0: "S"}

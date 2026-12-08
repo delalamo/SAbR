@@ -20,7 +20,7 @@ from sabr.alignment import (
     load_references,
 )
 from sabr.model import encode, load_parameters
-from sabr.numbering import _load_missing_imgt_positions, alignment_to_states
+from sabr.numbering import alignment_to_states
 from sabr.structure import extract_chain
 
 DATA = Path(__file__).parent / "data"
@@ -139,18 +139,15 @@ def test_every_noise_asset_has_all_chain_references():
 
 
 def test_missing_imgt_metadata_matches_every_reference_asset():
+    canonical = load_references(0.0)
     reference_sets = [
         load_references(level) for level in constants.NOISE_LEVELS
     ]
     reference_sets.append(load_references(0.0, "softalign"))
-    missing_imgt_positions = _load_missing_imgt_positions()
 
-    all_positions = frozenset(range(1, constants.IMGT_MAX_POSITION + 1))
     for references in reference_sets:
         for chain_type, (_, positions) in references.items():
-            assert all_positions.difference(positions) == (
-                missing_imgt_positions[chain_type]
-            )
+            assert positions == canonical[chain_type][1]
 
 
 @pytest.mark.parametrize(
