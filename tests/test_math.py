@@ -9,7 +9,6 @@ from Bio.PDB import PDBParser
 from sabr import constants
 from sabr.alignment import (
     _affine_gap_penalty,
-    _affine_score,
     _affine_value_and_grad,
     _align_reference,
     _alignment_path,
@@ -124,7 +123,8 @@ def test_affine_reverse_pass_matches_finite_differences(
         plus[index] += step
         minus[index] -= step
         numerical[index] = (
-            _affine_score(plus, *arguments) - _affine_score(minus, *arguments)
+            _affine_value_and_grad(plus, *arguments, with_gradient=False)[0]
+            - _affine_value_and_grad(minus, *arguments, with_gradient=False)[0]
         ) / (2 * step)
     np.testing.assert_allclose(gradient, numerical, rtol=0.003, atol=0.0003)
 
@@ -158,14 +158,13 @@ def test_missing_imgt_metadata_matches_every_reference_asset():
     (("sabr", 0.0), ("softalign", 2.0)),
 )
 def test_scfv_references_are_exact_ordered_concatenations(mode, noise_level):
-    references = load_references(noise_level, mode, scfv=True)
-    assert tuple(references) == (
-        *constants.CHAIN_TYPES,
-        *constants.SCFV_CHAIN_TYPES,
-    )
+    references = load_references(noise_level, mode)
+    assert tuple(references) == constants.CHAIN_TYPES
     for representation in constants.SCFV_CHAIN_TYPES:
         first_type, second_type = representation
-        embeddings, positions = references[representation]
+        embeddings, positions = _concatenate_reference(
+            references, representation
+        )
         first_embeddings, first_positions = references[first_type]
         second_embeddings, second_positions = references[second_type]
         np.testing.assert_array_equal(
@@ -222,21 +221,23 @@ def test_scfv_reference_boundary_has_no_affine_linker_penalty(linker_length):
     gap_extend = -1.0
     gap_open = -3.0
 
-    penalized = _affine_score(
+    penalized = _affine_value_and_grad(
         similarities,
         lengths,
         1e-4,
         gap_extend,
         gap_open,
-    )
-    free = _affine_score(
+        with_gradient=False,
+    )[0]
+    free = _affine_value_and_grad(
         similarities,
         lengths,
         1e-4,
         gap_extend,
         gap_open,
         free_gap_boundary=1,
-    )
+        with_gradient=False,
+    )[0]
 
     expected_penalty = gap_open + (linker_length - 1) * gap_extend
     assert float(penalized) == pytest.approx(20.0 + expected_penalty)
@@ -251,21 +252,23 @@ def test_higher_order_reference_makes_every_linker_boundary_free():
     similarities[4, 3] = 10.0
     lengths = np.asarray(similarities.shape)
 
-    penalized = _affine_score(
+    penalized = _affine_value_and_grad(
         similarities,
         lengths,
         1e-4,
         gap_extend=-1.0,
         gap_open=-3.0,
-    )
-    free = _affine_score(
+        with_gradient=False,
+    )[0]
+    free = _affine_value_and_grad(
         similarities,
         lengths,
         1e-4,
         gap_extend=-1.0,
         gap_open=-3.0,
         free_gap_boundary=(1, 2),
-    )
+        with_gradient=False,
+    )[0]
 
     assert float(penalized) == pytest.approx(24.0)
     assert float(free) == pytest.approx(30.0)
@@ -488,7 +491,7 @@ def test_scfv_mode_selects_and_corrects_a_composite_reference(monkeypatch):
     corrected_shapes = []
     monkeypatch.setattr(
         "sabr.alignment.load_references",
-        lambda noise, mode, scfv=False: references if scfv else None,
+        lambda noise, mode: references,
     )
     monkeypatch.setattr("sabr.alignment._align_reference", fake_align)
     monkeypatch.setattr(
