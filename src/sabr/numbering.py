@@ -37,6 +37,8 @@ class _DomainAssignment:
     query_span: tuple[int, int] | None
     number_offset: int
     alignment: IntArray
+
+
 # These are ANARCI's T-cell receptor chain labels. The public SAbR pipeline
 # aligns them against K but retains the actual label for numbering. Of the
 # vendored ANARCI schemes, only IMGT and AHo define TCR behavior (and AHo needs

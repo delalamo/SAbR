@@ -67,9 +67,6 @@ class AlignmentCandidate:
             raise ValueError("Only accepted candidates carry corrections.")
 
 
-# (binary [query residues, 128 * domains], selected reference, raw soft score).
-AlignmentResult = tuple[IntArray, str, float]
-
 # (soft [query residues, reference residues] or None for score-only calls,
 #  anchored similarities [query residues, reference residues + 2], raw score).
 ReferenceAlignmentResult = tuple[FloatArray | None, FloatArray, float]

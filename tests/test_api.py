@@ -433,10 +433,12 @@ def test_short_chain_with_explicit_chain_type(count):
 
 
 def test_align_rejects_single_residue_query():
-    from sabr.alignment import _affine_value_and_grad, align
+    from sabr.alignment import _affine_value_and_grad, select_alignment
 
     with pytest.raises(ValueError, match="at least two residues"):
-        align(np.zeros((1, 64), dtype=np.float32), frozenset(), "auto", 0.0)
+        select_alignment(
+            np.zeros((1, 64), dtype=np.float32), frozenset(), "auto", 0.0
+        )
     with pytest.raises(ValueError, match="at least two residues"):
         _affine_value_and_grad(
             np.zeros((1, 5), dtype=np.float32), (1, 5), 1.0, 0.0, 0.0
