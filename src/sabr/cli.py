@@ -1,7 +1,9 @@
 """The SAbR command-line interface."""
 
+import errno
 import logging
 import os
+import shutil
 import uuid
 import warnings
 from pathlib import Path
@@ -15,6 +17,26 @@ from sabr.io import AnisouMMCIFIO, AnisouMMCIFParser, AnisouPDBIO
 from sabr.unresolved import missing_residues_from_mmcif
 
 LOGGER = logging.getLogger(__name__)
+
+_HARDLINK_UNSUPPORTED = frozenset(
+    code
+    for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV")
+    if (code := getattr(errno, name, None)) is not None
+)
+
+
+def _publish_exclusive(temporary: Path, destination: Path) -> None:
+    """Publish temporary to destination without clobbering an existing path."""
+    try:
+        os.link(temporary, destination)
+        return
+    except OSError as error:
+        if error.errno not in _HARDLINK_UNSUPPORTED:
+            raise
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(destination, flags, 0o666)
+    with os.fdopen(fd, "wb") as dst, temporary.open("rb") as src:
+        shutil.copyfileobj(src, dst)
 
 
 def _log_warning(message, category, filename, lineno, file=None, line=None):
@@ -241,10 +263,11 @@ def main(
         if overwrite:
             os.replace(temporary, resolved_output_path)
         else:
-            # Publish the complete file atomically without replacing a path
-            # created after the initial existence check. Both are siblings.
+            # Publish the complete file without replacing a path created after
+            # the initial existence check. Fall back to O_EXCL if hard links
+            # are unsupported on the destination filesystem.
             try:
-                os.link(temporary, resolved_output_path)
+                _publish_exclusive(temporary, resolved_output_path)
             except FileExistsError as error:
                 raise click.ClickException(
                     f"Output already exists: {resolved_output_path}. "
