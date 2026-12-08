@@ -118,3 +118,30 @@ def test_hetero_only_peptide_is_still_selected(structure):
     after = extract_chain(structure, "F", None)
     assert after.sequence == before.sequence
     np.testing.assert_array_equal(after.coords, before.coords)
+
+
+def test_disconnected_hetatm_dipeptide_ligand_is_ignored(structure):
+    chain = structure[0]["F"]
+    before = extract_chain(structure, "F", None)
+    for offset, template in enumerate(chain.child_list[:2]):
+        ligand = copy.deepcopy(template)
+        ligand.detach_parent()
+        ligand.id = ("H_" + ligand.resname, 900 + offset, " ")
+        for atom in ligand:
+            atom.coord += 1000
+        chain.add(ligand)
+    after = extract_chain(structure, "F", None)
+    assert after.sequence == before.sequence
+    assert after.residue_ids == before.residue_ids
+    np.testing.assert_array_equal(after.coords, before.coords)
+
+
+def test_consecutive_linked_hetero_stretch_is_retained(structure):
+    chain = structure[0]["F"]
+    before = extract_chain(structure, "F", None)
+    for idx in (10, 11, 12):
+        res = chain.child_list[idx]
+        res.id = ("H_" + res.resname, res.id[1], res.id[2])
+    after = extract_chain(structure, "F", None)
+    assert after.sequence == before.sequence
+    assert after.residue_ids == before.residue_ids
