@@ -81,6 +81,7 @@ def test_candidate_moves_follow_the_transition_table():
     "fields",
     [
         {"corrected_alignment": np.eye(2, dtype=int)},
+        {"rejection_reason": "invalid"},
         {
             "raw_alignment": np.eye(2),
             "corrected_alignment": np.eye(2, dtype=int),

@@ -93,6 +93,8 @@ class AlignmentCandidate:
                 "A corrected alignment requires a raw alignment and no "
                 "rejection reason."
             )
+        if self.rejection_reason is not None and self.raw_alignment is None:
+            raise ValueError("A rejected candidate requires a raw alignment.")
         if self.corrections and self.corrected_alignment is None:
             raise ValueError("Only accepted candidates carry corrections.")
 

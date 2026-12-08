@@ -132,7 +132,7 @@ def metadata_regions(alignment, gaps, missing):
     return regions
 
 
-def expand_loop_alignment(alignment, sequence, gaps, missing):
+def expand_loop_alignment(alignment, sequence, gaps, missing, *, regions=None):
     """Correct eligible loops on virtual sequence, returning observed row map.
 
     Both exact anchors must exist. Every detected break in a region must be
@@ -140,7 +140,8 @@ def expand_loop_alignment(alignment, sequence, gaps, missing):
     Only anchored regions are expanded, so terminal metadata and linkers do
     not extend domain spans or alter candidate selection.
     """
-    regions = metadata_regions(alignment, gaps, missing)
+    if regions is None:
+        regions = metadata_regions(alignment, gaps, missing)
     if not regions:
         return alignment, sequence, tuple(range(len(sequence)))
     used = set().union(*regions.values())

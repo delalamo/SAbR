@@ -214,6 +214,7 @@ def renumber_structure(
         data.sequence,
         data.gap_indices,
         missing,
+        regions=completed,
     )
     numbered = number_alignment(
         numbering_alignment,
