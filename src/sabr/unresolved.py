@@ -21,9 +21,22 @@ def missing_residues_from_mmcif(data):
     """
     prefix = "_pdbx_unobs_or_zero_occ_residues."
     names = ("auth_asym_id", "auth_seq_id", "auth_comp_id")
+    optional = (
+        "polymer_flag",
+        "occupancy_flag",
+        "PDB_model_num",
+        "PDB_ins_code",
+    )
     records = []
     if all(prefix + name in data for name in names):
         count = len(data[prefix + names[0]])
+        for name in (*names, *optional):
+            key = prefix + name
+            if key in data and len(data[key]) != count:
+                raise ValueError(
+                    "Mismatched column lengths in mmCIF "
+                    "_pdbx_unobs_or_zero_occ_residues category."
+                )
 
         def value(name, index, default):
             return data.get(prefix + name, [default] * count)[index]
