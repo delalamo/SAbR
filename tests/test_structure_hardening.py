@@ -206,3 +206,52 @@ def test_nonfinite_coordinates_raise_validation_error_without_arithmetic_errors(
         pytest.raises(ValueError, match="non-finite coordinates"),
     ):
         renumber_structure(structure, "F")
+
+
+def _assembled_without_header(parsed, chain):
+    import copy
+
+    from Bio.PDB.Model import Model
+    from Bio.PDB.Structure import Structure
+
+    structure = Structure("assembled")
+    model = Model(0)
+    structure.add(model)
+    model.add(copy.deepcopy(parsed[0][chain]))
+    return structure
+
+
+@pytest.mark.parametrize("mmcif_dict", [None, {}])
+def test_structure_without_header_is_renumbered(mmcif_dict):
+    parsed = PDBParser(QUIET=True).get_structure(
+        "heavy", DATA / "test_heavy_chain.pdb"
+    )
+    assembled = _assembled_without_header(parsed, "F")
+    assert not hasattr(assembled, "header")
+    expected = renumber_structure(parsed, "F", chain_type="H")
+    result = renumber_structure(
+        assembled, "F", chain_type="H", mmcif_dict=mmcif_dict
+    )
+    assert [r.id for r in result[0]["F"]] == [r.id for r in expected[0]["F"]]
+
+
+def test_structure_without_header_is_not_mutated():
+    parsed = PDBParser(QUIET=True).get_structure(
+        "heavy", DATA / "test_heavy_chain.pdb"
+    )
+    assembled = _assembled_without_header(parsed, "F")
+    before = [r.id for r in assembled[0]["F"]]
+    renumber_structure(assembled, "F", chain_type="H")
+    assert [r.id for r in assembled[0]["F"]] == before
+    assert not hasattr(assembled, "header")
+
+
+def test_structure_with_none_header_is_renumbered():
+    parsed = PDBParser(QUIET=True).get_structure(
+        "heavy", DATA / "test_heavy_chain.pdb"
+    )
+    assembled = _assembled_without_header(parsed, "F")
+    assembled.header = None
+    result = renumber_structure(assembled, "F", chain_type="H")
+    expected = renumber_structure(parsed, "F", chain_type="H")
+    assert [r.id for r in result[0]["F"]] == [r.id for r in expected[0]["F"]]

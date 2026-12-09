@@ -15,9 +15,9 @@ from sabr.alignment import (
     _concatenate_reference,
     _terminal_gap_penalty,
     _validate_multidomain_alignment,
-    align,
     load_gap_penalties,
     load_references,
+    select_alignment,
 )
 from sabr.model import encode, load_parameters
 from sabr.numbering import alignment_to_states
@@ -352,8 +352,8 @@ def test_auto_reference_ties_resolve_in_h_k_l_order(monkeypatch):
         "sabr.alignment.correct_regions",
         lambda alignment, gap_indices: (),
     )
-    _, selected, _ = align(np.zeros((1, 64)), frozenset(), "auto", 0.0)
-    assert selected == "H"
+    candidate = select_alignment(np.zeros((1, 64)), frozenset(), "auto", 0.0)
+    assert candidate.reference_type == "H"
 
 
 @pytest.mark.parametrize(
@@ -378,8 +378,10 @@ def test_reference_search_limits_gradient_work(
 
     monkeypatch.setattr(alignment_module, "_affine_value_and_grad", capture)
     baseline = np.load(DATA / "math_baseline.npz")
-    _, selected, _ = align(baseline["embeddings"], frozenset(), chain_type, 0.0)
-    assert selected == "H"
+    candidate = select_alignment(
+        baseline["embeddings"], frozenset(), chain_type, 0.0
+    )
+    assert candidate.reference_type == "H"
     assert gradient_calls == expected_calls
 
 
@@ -401,7 +403,7 @@ def test_auto_search_rejects_non_finite_winning_gradient(monkeypatch):
         ),
     )
     with pytest.raises(ValueError, match="non-finite"):
-        align(np.zeros((1, 64)), frozenset(), "auto", 0.0)
+        select_alignment(np.zeros((1, 64)), frozenset(), "auto", 0.0)
 
 
 @pytest.mark.parametrize("chain_type", constants.CHAIN_TYPES)
@@ -425,8 +427,10 @@ def test_explicit_chain_type_aligns_only_its_reference(monkeypatch, chain_type):
         "sabr.alignment.correct_regions",
         lambda alignment, gap_indices: (),
     )
-    _, selected, _ = align(np.zeros((1, 64)), frozenset(), chain_type, 0.0)
-    assert selected == chain_type
+    candidate = select_alignment(
+        np.zeros((1, 64)), frozenset(), chain_type, 0.0
+    )
+    assert candidate.reference_type == chain_type
     assert seen == [constants.CHAIN_TYPES.index(chain_type)]
 
 
@@ -452,9 +456,11 @@ def test_tcr_chain_type_aligns_only_kappa_reference(monkeypatch, chain_type):
         lambda alignment, gap_indices: (),
     )
 
-    _, selected, _ = align(np.zeros((1, 64)), frozenset(), chain_type, 0.0)
+    candidate = select_alignment(
+        np.zeros((1, 64)), frozenset(), chain_type, 0.0
+    )
 
-    assert selected == "K"
+    assert candidate.reference_type == "K"
     assert seen == [constants.CHAIN_TYPES.index("K")]
 
 
@@ -498,12 +504,12 @@ def test_scfv_mode_selects_and_corrects_a_composite_reference(monkeypatch):
         ),
     )
 
-    alignment, selected, score = align(
+    candidate = select_alignment(
         np.zeros((2, 64)), frozenset(), "auto", 0.0, scfv=True
     )
-    assert selected == "HK"
-    assert score == 10.0
-    assert alignment.shape == (2, 256)
+    assert candidate.reference_type == "HK"
+    assert candidate.raw_score == 10.0
+    assert candidate.corrected_alignment.shape == (2, 256)
     assert corrected_shapes == [(2, 128), (2, 128)]
     assert seen_boundaries == {
         "HK": (1,),
@@ -539,11 +545,12 @@ def test_requested_candidates_and_higher_order_boundaries_are_exact(
         lambda alignment, gap_indices: (),
     )
 
-    alignment, selected, _ = align(
-        np.zeros((3, 64)), frozenset(), "HHK,HHL", 0.0
+    candidate = select_alignment(np.zeros((3, 64)), frozenset(), "HHK,HHL", 0.0)
+    assert candidate.reference_type == "HHK"
+    assert candidate.corrected_alignment.shape == (
+        3,
+        3 * constants.IMGT_MAX_POSITION,
     )
-    assert selected == "HHK"
-    assert alignment.shape == (3, 3 * constants.IMGT_MAX_POSITION)
     assert seen == [(0, (1, 2)), (0, (1, 2))]
 
 
@@ -588,12 +595,13 @@ def test_multidomain_terminal_penalty_is_used_only_for_candidate_selection(
         lambda alignment, gap_indices: (),
     )
 
-    alignment, selected, score = align(
-        np.zeros((1, 64)), frozenset(), "H,HK", 0.0
+    candidate = select_alignment(np.zeros((1, 64)), frozenset(), "H,HK", 0.0)
+    assert candidate.reference_type == "H"
+    assert candidate.raw_score == 8.0
+    assert candidate.corrected_alignment.shape == (
+        1,
+        constants.IMGT_MAX_POSITION,
     )
-    assert selected == "H"
-    assert score == 8.0
-    assert alignment.shape == (1, constants.IMGT_MAX_POSITION)
 
 
 def test_huge_internal_run_is_valid_inside_one_cdr():
@@ -670,7 +678,7 @@ def test_non_finite_reference_score_is_rejected(monkeypatch):
         ),
     )
     with pytest.raises(ValueError, match="non-finite"):
-        align(np.zeros((1, 64)), frozenset(), "H", 0.0)
+        select_alignment(np.zeros((1, 64)), frozenset(), "H", 0.0)
 
 
 def test_non_finite_similarity_matrix_is_rejected(monkeypatch):
@@ -687,4 +695,4 @@ def test_non_finite_similarity_matrix_is_rejected(monkeypatch):
         ),
     )
     with pytest.raises(ValueError, match="non-finite"):
-        align(np.zeros((1, 64)), frozenset(), "H", 0.0)
+        select_alignment(np.zeros((1, 64)), frozenset(), "H", 0.0)

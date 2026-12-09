@@ -8,11 +8,9 @@ from importlib.resources import files
 import numpy as np
 
 from sabr import constants
-from sabr.corrections import correct_regions, report_correction
+from sabr.corrections import correct_regions
 from sabr.types import (
     AlignmentCandidate,
-    AlignmentResult,
-    CandidateState,
     FloatArray,
     IntArray,
     Reference,
@@ -373,40 +371,6 @@ def _terminal_gap_penalty(
     )
 
 
-def align(
-    query: FloatArray,
-    gap_indices: frozenset[int],
-    chain_type: str,
-    noise_level: float,
-    mode: str = "sabr",
-    scfv: bool = False,
-) -> AlignmentResult:
-    """Align [Q, 64] embeddings and return corrected IMGT assignments.
-
-    The binary integer matrix is [Q, 128 * D] for D selected domains, with
-    column zero representing IMGT 1. Unassigned rows can represent insertions
-    or linkers. ``gap_indices`` contains the row before each peptide break.
-    The other results are the selected domain string and raw soft score;
-    terminal gap penalties affect selection only. Candidates are corrected
-    and validated in descending score order, preserving input order on ties.
-
-    This tuple form reports the selected candidate's region corrections at
-    once. ``renumber_structure`` calls ``select_alignment`` instead, so that
-    unresolved-residue metadata can complete structural-gap skips first.
-    """
-    candidate = select_alignment(
-        query, gap_indices, chain_type, noise_level, mode=mode, scfv=scfv
-    )
-    for corrections in candidate.corrections:
-        for correction in corrections:
-            report_correction(correction, stacklevel=2)
-    return (
-        candidate.corrected_alignment,
-        candidate.reference_type,
-        candidate.raw_score,
-    )
-
-
 def select_alignment(
     query: FloatArray,
     gap_indices: frozenset[int],
@@ -415,11 +379,16 @@ def select_alignment(
     mode: str = "sabr",
     scfv: bool = False,
 ) -> AlignmentCandidate:
-    """Return the candidate ``align`` selects, without reporting corrections.
+    """Align [Q, 64] embeddings and return the accepted candidate.
 
-    ``align`` documents the selection order. Rejected candidates are logged
-    and never report region corrections; the ACCEPTED candidate keeps one
-    tuple of unreported region outcomes per domain.
+    The corrected binary matrix is [Q, 128 * D] for D selected domains, with
+    column zero representing IMGT 1. Unassigned rows can represent insertions
+    or linkers. ``gap_indices`` contains the row before each peptide break.
+    Terminal gap penalties affect selection only. Candidates are corrected
+    and validated in descending score order, preserving input order on ties.
+    Rejected candidates are logged and never report region corrections; the
+    accepted candidate keeps one tuple of unreported region outcomes per
+    domain.
     """
     references = dict(load_references(noise_level, mode))
     if chain_type == "auto":
@@ -486,7 +455,7 @@ def select_alignment(
             try:
                 terminal_penalty = _terminal_gap_penalty(reduced, mode)
             except ValueError as error:
-                ranked.append(result.rejected(str(error)))
+                ranked.append(replace(result, rejection_reason=str(error)))
                 continue
             result = replace(result, selection_score=score + terminal_penalty)
             LOGGER.info(
@@ -512,7 +481,7 @@ def select_alignment(
             gap_indices,
             mode,
         )
-        if evaluated.state is CandidateState.REJECTED:
+        if evaluated.rejection_reason is not None:
             failures[evaluated.reference_type] = evaluated.rejection_reason
             LOGGER.info(
                 "Rejecting %s reference: %s",
@@ -536,9 +505,9 @@ def _evaluate_candidate(
     mode: str,
 ) -> AlignmentCandidate:
     """Trace if needed, then correct/validate while retaining diagnostics."""
-    if candidate.state is CandidateState.REJECTED:
+    if candidate.rejection_reason is not None:
         return candidate
-    if candidate.state is CandidateState.SCORED:
+    if candidate.raw_alignment is None:
         reduced, _, _ = _align_reference(
             query,
             reference,
@@ -550,7 +519,7 @@ def _evaluate_candidate(
                 f"{candidate.reference_type} reference produced "
                 "a non-finite alignment."
             )
-        candidate = candidate.traced(reduced)
+        candidate = replace(candidate, raw_alignment=reduced)
     try:
         corrected, corrections = _correct_alignment(
             candidate.raw_alignment,
@@ -559,8 +528,10 @@ def _evaluate_candidate(
             gap_indices,
         )
     except ValueError as error:
-        return candidate.rejected(str(error))
-    return candidate.accepted(corrected, corrections)
+        return replace(candidate, rejection_reason=str(error))
+    return replace(
+        candidate, corrected_alignment=corrected, corrections=corrections
+    )
 
 
 def _correct_alignment(

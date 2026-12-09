@@ -32,3 +32,10 @@ def test_no_lazy_imports_or_module_variable_annotations():
                 assert (
                     inside_function or inside_class
                 ), f"Module variable annotation in {path}: {node.lineno}"
+
+
+def test_package_exposes_version_and_pep561_marker():
+    assert isinstance(sabr.__version__, str)
+    assert sabr.__version__
+    assert "__version__" in sabr.__all__
+    assert (SOURCE / "py.typed").is_file()
