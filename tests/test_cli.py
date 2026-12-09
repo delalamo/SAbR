@@ -842,3 +842,20 @@ def test_cli_falls_back_when_hardlinks_are_unsupported(monkeypatch, tmp_path):
     assert result.exit_code != 0
     assert "Output already exists" in result.output
     assert raced.read_text() == "existing"
+
+
+def test_read_structure_parses_mmcif_once(monkeypatch):
+    from Bio.PDB import MMCIF2Dict as mmcif2dict_mod
+
+    calls = 0
+    original_init = mmcif2dict_mod.MMCIF2Dict.__init__
+
+    def counting_init(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(mmcif2dict_mod.MMCIF2Dict, "__init__", counting_init)
+    structure = cli._read_structure(DATA / "test_minimal.cif")
+    assert calls == 1
+    assert "missing_residues" in structure.header

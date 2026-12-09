@@ -303,6 +303,39 @@ def test_auto_detect_gaps_requires_boolean():
         renumber_structure(None, "H", auto_detect_gaps="yes")
 
 
+def _delete_positions(case_id, positions, *, domain=0, undeclared=()):
+    """Load a benchmark case, detach requested IMGT positions, and annotate."""
+    from antibody_cases import load_case, load_cases
+
+    case = next(c for c in load_cases() if c["id"] == case_id)
+    structure, labels = load_case(case)
+    target = structure[0][case["chain"]]
+    residues = list(target)
+    declared = {
+        e["row"]
+        for e in labels
+        if e["domain"] == domain and e["imgt_position"] in positions
+    }
+    extra = {
+        e["row"]
+        for e in labels
+        if e["domain"] == domain and e["imgt_position"] in undeclared
+    }
+    structure.header["missing_residues"] = [
+        {
+            "chain": target.id,
+            "ssseq": residues[row].id[1],
+            "insertion": residues[row].id[2].strip() or None,
+            "res_name": residues[row].resname,
+            "model": None,
+        }
+        for row in sorted(declared)
+    ]
+    for row in declared | extra:
+        target.detach_child(residues[row].id)
+    return case, structure, labels, residues, declared | extra
+
+
 @pytest.mark.parametrize(
     "case_id,domain,positions",
     [
@@ -315,37 +348,17 @@ def test_auto_detect_gaps_requires_boolean():
 def test_ghost_framework_gaps_match_independent_labels(
     case_id, domain, positions
 ):
-    from antibody_cases import load_case, load_cases
-
     from sabr import renumber_structure
 
-    case = next(c for c in load_cases() if c["id"] == case_id)
-    structure, labels = load_case(case)
-    target = structure[0][case["chain"]]
-    residues = list(target)
-    removed = {
-        e["row"]
-        for e in labels
-        if e["domain"] == domain and e["imgt_position"] in positions
-    }
+    case, structure, labels, residues, removed = _delete_positions(
+        case_id, positions, domain=domain
+    )
     assert len(removed) == len(positions)
-    records = []
-    for row in sorted(removed):
-        residue = residues[row]
-        records.append(
-            {
-                "chain": target.id,
-                "ssseq": residue.id[1],
-                "insertion": residue.id[2].strip(),
-                "res_name": residue.resname,
-                "model": None,
-            }
-        )
-        target.detach_child(residue.id)
-    structure.header["missing_residues"] = records
-    result = renumber_structure(structure, target.id, **case["options"])
+    result = renumber_structure(structure, case["chain"], **case["options"])
     remaining_rows = [row for row in range(len(residues)) if row not in removed]
-    actual = dict(zip(remaining_rows, list(result[0][target.id]), strict=True))
+    actual = dict(
+        zip(remaining_rows, list(result[0][case["chain"]]), strict=True)
+    )
     for label in labels:
         if label["row"] in removed:
             continue
@@ -374,60 +387,29 @@ def test_ghost_expansion_enforces_max_selected_residues():
 
 
 def test_boundary_ghost_preserves_flanking_domain_numbering():
-    from antibody_cases import load_case, load_cases
-
     from sabr import renumber_structure
 
-    case = next(c for c in load_cases() if c["id"] == "12e8_H")
-    structure, labels = load_case(case)
-    target = structure[0][case["chain"]]
-    residues = list(target)
-    row128 = labels[-1]["row"]
-    assert labels[-1]["imgt_position"] == 128
+    case, structure, labels, residues, removed = _delete_positions(
+        "12e8_H", (128,)
+    )
+    row128 = next(iter(removed))
     assert len(residues) > row128 + 1
-    residue = residues[row128]
-    structure.header["missing_residues"] = [
-        {
-            "chain": target.id,
-            "ssseq": residue.id[1],
-            "insertion": residue.id[2].strip(),
-            "res_name": residue.resname,
-            "model": None,
-        }
-    ]
-    target.detach_child(residue.id)
-    result = renumber_structure(structure, target.id)
-    out_residues = list(result[0][target.id])
+    result = renumber_structure(structure, case["chain"])
+    out_residues = list(result[0][case["chain"]])
     assert out_residues[row128 - 1].id[1] == 127
     assert out_residues[row128].id[1] == 129
 
 
 @pytest.mark.parametrize("positions", [(28, 29), (104,)])
 def test_ghost_alignment_in_softalign_mode(positions):
-    from antibody_cases import load_case, load_cases
-
     from sabr import renumber_structure
 
-    case = next(c for c in load_cases() if c["id"] == "1mel_A")
-    structure, labels = load_case(case)
-    target = structure[0][case["chain"]]
-    residues = list(target)
-    removed = {e["row"] for e in labels if e["imgt_position"] in positions}
-    structure.header["missing_residues"] = [
-        {
-            "chain": target.id,
-            "ssseq": residues[row].id[1],
-            "insertion": residues[row].id[2].strip(),
-            "res_name": residues[row].resname,
-            "model": None,
-        }
-        for row in sorted(removed)
-    ]
-    for row in removed:
-        target.detach_child(residues[row].id)
-    result = renumber_structure(structure, target.id, mode="softalign")
+    case, structure, labels, residues, removed = _delete_positions(
+        "1mel_A", positions
+    )
+    result = renumber_structure(structure, case["chain"], mode="softalign")
     remaining = [row for row in range(len(residues)) if row not in removed]
-    actual = dict(zip(remaining, list(result[0][target.id]), strict=True))
+    actual = dict(zip(remaining, list(result[0][case["chain"]]), strict=True))
     for label in labels:
         if label["row"] in removed:
             continue
@@ -439,28 +421,12 @@ def test_ghost_alignment_in_softalign_mode(positions):
 
 
 def test_only_gap_skips_without_metadata_are_reported():
-    from antibody_cases import load_case, load_cases
-
     from sabr import renumber_structure
 
-    case = next(c for c in load_cases() if c["id"] == "1mel_A")
-    structure, labels = load_case(case)
-    chain = structure[0][case["chain"]]
-    residues = list(chain)
-    declared = [e["row"] for e in labels if e["imgt_position"] in (28, 29)]
+    case, structure, labels, _, removed = _delete_positions(
+        "1mel_A", (28, 29), undeclared=(81,)
+    )
     undeclared = next(e["row"] for e in labels if e["imgt_position"] == 81)
-    structure.header["missing_residues"] = [
-        {
-            "chain": chain.id,
-            "model": None,
-            "ssseq": residues[row].id[1],
-            "insertion": residues[row].id[2].strip() or None,
-            "res_name": residues[row].resname,
-        }
-        for row in declared
-    ]
-    for row in (*declared, undeclared):
-        chain.detach_child(residues[row].id)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         output = renumber_structure(structure, case["chain"])
@@ -474,7 +440,7 @@ def test_only_gap_skips_without_metadata_are_reported():
     assert [(r.id[1], r.id[2].strip()) for r in output[0][case["chain"]]] == [
         (e["imgt_position"], e["insertion_code"])
         for e in labels
-        if e["row"] not in (*declared, undeclared)
+        if e["row"] not in removed
     ]
 
 
@@ -491,3 +457,70 @@ def test_mmcif_missing_residues_rejects_mismatched_column_lengths():
     ):
         with pytest.raises(ValueError, match="Mismatched column lengths"):
             missing_residues_from_mmcif(bad)
+
+
+def test_missing_between_supports_imgt_reverse_and_two_char_insertions():
+    from antibody_cases import load_case, load_cases
+
+    from sabr import renumber_structure
+    from sabr.structure import extract_chain
+
+    case = next(c for c in load_cases() if c["id"] == "1mel_A")
+    structure, _ = load_case(case)
+    imgt = renumber_structure(structure, case["chain"], scheme="imgt")
+    chain = imgt[0][case["chain"]]
+    res_list = list(chain)
+    res_112a = next(
+        r for r in res_list if r.id[1] == 112 and r.id[2].strip() == "A"
+    )
+    imgt.header = {
+        "missing_residues": [
+            {
+                "chain": chain.id,
+                "model": None,
+                "ssseq": 112,
+                "insertion": "A",
+                "res_name": res_112a.resname,
+            }
+        ]
+    }
+    chain.detach_child(res_112a.id)
+    data = extract_chain(imgt, chain.id, None)
+    row_112b = data.residue_ids.index((112, "B"))
+    assert missing_between(imgt, chain.id, data.residue_ids) == {row_112b: "G"}
+
+    # Cross-center IMGT gap: 111F and 112G missing between 111E and 112F.
+    imgt.header = {
+        "missing_residues": [
+            {
+                "chain": chain.id,
+                "model": None,
+                "ssseq": 111,
+                "insertion": "F",
+                "res_name": "CYS",
+            },
+            {
+                "chain": chain.id,
+                "model": None,
+                "ssseq": 112,
+                "insertion": "G",
+                "res_name": "GLY",
+            },
+        ]
+    }
+    ids = ((111, "E"), (112, "F"), (112, "E"), (112, ""))
+    assert missing_between(imgt, chain.id, ids) == {0: "CG"}
+
+    # Multi-character ascending insertion code: 100AA after 100Z.
+    imgt.header = {
+        "missing_residues": [
+            {
+                "chain": chain.id,
+                "model": None,
+                "ssseq": 100,
+                "insertion": "AA",
+                "res_name": "SER",
+            }
+        ]
+    }
+    assert missing_between(imgt, chain.id, ((100, "Z"), (101, ""))) == {0: "S"}

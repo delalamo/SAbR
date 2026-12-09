@@ -7,7 +7,7 @@ from pathlib import Path
 from Bio.PDB import PDBParser
 
 from sabr import renumber_structure
-from sabr.alignment import align
+from sabr.alignment import select_alignment
 from sabr.model import encode
 from sabr.structure import extract_chain
 
@@ -101,7 +101,7 @@ def evaluate_case(case, mode="sabr"):
                 {"row": label["row"], "expected": expected, "actual": actual}
             )
     data = extract_chain(structure, case["chain"], None)
-    alignment, selected, _ = align(
+    candidate = select_alignment(
         encode(data.coords, mode),
         data.gap_indices,
         "auto",
@@ -109,6 +109,8 @@ def evaluate_case(case, mode="sabr"):
         mode=mode,
         scfv=case["options"].get("scfv", False),
     )
+    alignment = candidate.corrected_alignment
+    selected = candidate.reference_type
     result["selected_types"] = selected
     for domain, chain_type in enumerate(selected):
         block = alignment[:, domain * 128 : (domain + 1) * 128]

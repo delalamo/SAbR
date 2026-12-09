@@ -81,6 +81,11 @@ class AnisouMMCIFIO(MMCIFIO):
 class AnisouMMCIFParser(MMCIFParser):
     """Read sparse/reordered tensor rows by ID and normalize component order."""
 
+    @property
+    def mmcif_dict(self):
+        """Return the parsed mmCIF dictionary from the most recent read."""
+        return self._mmcif_dict
+
     def _build_structure(self, structure_id):
         data = self._mmcif_dict
         if not any(_PREFIX + name in data for name in _COMPONENTS):

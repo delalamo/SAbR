@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from Bio.PDB import PDBParser
 
-from sabr.alignment import align
+from sabr.alignment import select_alignment
 from sabr.model import encode
 from sabr.structure import extract_chain
 
@@ -22,14 +22,14 @@ def aligned_cases():
     for expected, (path, chain) in cases.items():
         structure = parser.get_structure(expected, path)
         data = extract_chain(structure, chain, None)
-        alignment, selected, score = align(
+        candidate = select_alignment(
             encode(data.coords), data.gap_indices, "auto", 0.0
         )
         results[expected] = {
-            "alignment": alignment,
+            "alignment": candidate.corrected_alignment,
             "chain": chain,
             "data": data,
             "path": path,
-            "selected": selected,
+            "selected": candidate.reference_type,
         }
     return results
